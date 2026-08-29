@@ -1,0 +1,226 @@
+<?xml version="1.0"?>
+<robot name="sentrybot">
+
+  <!-- ================= BASE LINK ================= -->
+  <link name="base_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/base/base.stl" scale="5 5 5"/>
+      </geometry>
+      <material name="blue">
+        <color rgba="0.2 0.3 0.8 1"/>
+      </material>
+    </visual>
+
+    <collision>
+      <geometry>
+        <box size="0.50 0.35 0.20"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <!-- ================= MAST ================= -->
+  <link name="mast_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/mast/mast.stl" scale="0.1 0.1 0.1"/>
+      </geometry>
+      <material name="gray">
+        <color rgba="0.5 0.5 0.5 1"/>
+      </material>
+    </visual>
+
+    <collision>
+      <origin xyz="0 0 0.25" rpy="0 0 0"/>
+      <geometry>
+        <cylinder radius="0.04" length="0.50"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="mast_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="mast_link"/>
+    <origin xyz="0.10 0.10 10" rpy="7.86 0 0"/>
+  </joint>
+
+
+  <!-- ================= WHEELS ================= -->
+  <!-- Caster Wheel -->
+  <link name="caster_wheel_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/wheels/caster_wheel.stl" scale="100 100 100"/>
+      </geometry>
+      <material name="dark_gray">
+        <color rgba="0.3 0.3 0.3 1"/>
+      </material>
+    </visual>
+  </link>
+
+  <joint name="caster_wheel_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="caster_wheel_link"/>
+    <origin xyz="34 5 -41.70" rpy="0 0 0"/>
+  </joint>
+
+
+  <link name="left_wheel_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/wheels/left_wheel.stl" scale="5 5 5"/>
+      </geometry>
+      <material name="black">
+        <color rgba="0.1 0.1 0.1 1"/>
+      </material>
+    </visual>
+    
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707 0 0"/>
+      <geometry>
+        <cylinder radius="0.10" length="0.05"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="left_wheel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="left_wheel_link"/>
+    <origin xyz="0.1 0.20 -0.05" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/> </joint>
+
+
+
+  <link name="right_wheel_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/wheels/right_wheel.stl" scale="5 5 5"/>
+      </geometry>
+      <material name="black">
+        <color rgba="0.1 0.1 0.1 1"/>
+      </material>
+    </visual>
+
+    <collision>
+      <origin xyz="0 0 0" rpy="1.5707 0 0"/>
+      <geometry>
+        <cylinder radius="0.10" length="0.05"/>
+      </geometry>
+    </collision>
+  </link>
+
+  <joint name="right_wheel_joint" type="continuous">
+    <parent link="base_link"/>
+    <child link="right_wheel_link"/>
+    <origin xyz="0.1 -0.20 -0.05" rpy="0 0 0"/>
+    <axis xyz="0 1 0"/>
+  </joint>  
+
+
+  <!-- ================= SENSORS ================= -->
+
+  <!-- CCTV Camera -->
+  <link name="cctv_camera_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/sensors/cctv_camera.stl" scale="30 30 30"/>
+      </geometry>
+      <material name="camera_blue">
+        <color rgba="0.1 0.2 0.6 1"/>
+      </material>
+    </visual>
+  </link>
+
+  <joint name="cctv_camera_joint" type="fixed">
+    <parent link="mast_link"/>
+    <child link="cctv_camera_link"/>
+    <origin xyz="0 -1.1 14" rpy="4.73 0 0"/>
+  </joint>
+
+  <!-- Depth Camera (Intel RealSense D455) -->
+  <link name="depth_camera_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/sensors/Intel Realsense D455.stl" scale="0.1 0.1 0.1"/>
+      </geometry>
+      <material name="green">
+        <color rgba="0.2 0.8 0.2 1"/>
+      </material>
+    </visual>
+  </link>
+
+  <joint name="depth_camera_joint" type="fixed">
+    <parent link="mast_link"/>
+    <child link="depth_camera_link"/>
+    <origin xyz="0.3 15 3.5" rpy="0 0 0"/>
+  </joint>
+
+  <!-- RP Lidar -->
+  <link name="lidar_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/sensors/RP LIDAR.stl" scale="0.05 0.05 0.05"/>
+      </geometry>
+      <material name="yellow">
+        <color rgba="0.9 0.9 0.1 1"/>
+      </material>
+    </visual>
+  </link>
+
+  <joint name="lidar_joint" type="fixed">
+    <parent link="mast_link"/>
+    <child link="lidar_link"/>
+    <origin xyz="0 20 0.2" rpy="0 0 0"/>
+  </joint>
+
+
+  <!-- ================= ALARM / LIGHT STACK ================= -->
+  <link name="alarm_light_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/alarm/Assembly Light Stack.stl" scale="0.5 0.5 0.5"/>
+      </geometry>
+      <material name="red">
+        <color rgba="0.9 0.1 0.1 1"/>
+      </material>
+    </visual>
+  </link>
+
+  <joint name="alarm_light_joint" type="fixed">
+    <parent link="mast_link"/>
+    <child link="alarm_light_link"/>
+    <origin xyz="-0.05 10.5 -5" rpy="4.7 0 0"/>
+  </joint>
+
+
+  <!-- ================= WIFI ANTENNA ================= -->
+  <link name="wifi_antenna_link">
+    <visual>
+      <origin xyz="0 0 0" rpy="0 0 0"/>
+      <geometry>
+        <mesh filename="../meshes/misc/WiFi Antenna.stl" scale="0.02 0.02 0.02"/>
+      </geometry>
+      <material name="antenna_gray">
+        <color rgba="0.6 0.6 0.6 1"/>
+      </material>
+    </visual>
+  </link>
+
+  <joint name="wifi_antenna_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="wifi_antenna_link"/>
+    <origin xyz="0 -9 11" rpy="7.86 0 0"/>
+  </joint>
+
+
+
+</robot>

@@ -1,0 +1,689 @@
+classdef app1 < matlab.apps.AppBase
+
+    % Properties that correspond to app components
+    properties (Access = public)
+        UIFigure                     matlab.ui.Figure
+        Panel_2                      matlab.ui.container.Panel
+        Panel                        matlab.ui.container.Panel
+        SimlasyonuBalatButton        matlab.ui.control.Button
+        SistemLoglarTextArea         matlab.ui.control.TextArea
+        SistemLoglarTextAreaLabel    matlab.ui.control.Label
+        GlobalRotaPlanlaycsDropDown  matlab.ui.control.DropDown
+        GlobalRotaPlanlaycsDropDownLabel  matlab.ui.control.Label
+        TkanklkYnetimiDropDown       matlab.ui.control.DropDown
+        TkanklkYnetimiDropDownLabel  matlab.ui.control.Label
+        PlanlamaveGzmLabel           matlab.ui.control.Label
+        RobotlarYerletirButton       matlab.ui.control.Button
+        DarKoridorButton             matlab.ui.control.Button
+        RandomHaritaButton           matlab.ui.control.Button
+        UIAxes                       matlab.ui.control.UIAxes
+    end
+
+
+    % ====== ÖZEL VERİ ALANLARI (PRIVATE PROPERTIES) ======
+    properties (Access = private)
+        Map, InflatedMap, Robotlar
+        SimTimer, CozulenRobotlar, SimStartTime
+        MapSize = 50, Resolution = 1, NumRobots = 5
+    end
+
+    % ====== ÖZEL METOTLAR (PRIVATE METHODS) ======
+    methods (Access = private)
+
+        % 1. SİSTEM LOGLARI
+        function log(app, msg)
+            try
+                t = string(datetime('now','Format','HH:mm:ss'));
+                app.SistemLoglarTextArea.Value = [app.SistemLoglarTextArea.Value; t + "  " + msg];
+                scroll(app.SistemLoglarTextArea, 'bottom');
+                drawnow limitrate;
+            catch, return; end
+        end
+
+
+
+
+         % --- MADDE 3.1: ŞEKİL TABANLI HARİTA ÜRETİMİ ---
+        function generateRandomMap(app)
+            gridSize = app.MapSize;
+            grid = zeros(gridSize);
+            % Kenar sınırları
+            grid(1,:) = 1; grid(end,:) = 1; grid(:,1) = 1; grid(:,end) = 1;
+            
+            % Hedef doluluk oranı: %15 - %30 arası
+            targetOcc = 0.15 + rand()*0.15; 
+            currentOcc = sum(grid(:)) / numel(grid);
+            
+            while currentOcc < targetOcc
+                prob = rand();
+                r0 = randi([5 gridSize-10]); c0 = randi([5 gridSize-10]);
+                
+                % Olasılık Dağılımı: Küçükler daha sık, büyükler daha nadir
+                if prob < 0.60      % %60: Küçük Dikdörtgen Bloklar
+                    h = randi([2 3]); w = randi([2 3]);
+                    grid(r0:min(r0+h, gridSize-1), c0:min(c0+w, gridSize-1)) = 1;
+                elseif prob < 0.85  % %25: L-Şekilli veya U-Şekilli Engeller
+                    h = randi([4 7]); w = randi([4 7]); t = 2; % Kalınlık
+                    grid(r0:min(r0+t, gridSize-1), c0:min(c0+w, gridSize-1)) = 1; % Yatay
+                    grid(r0:min(r0+h, gridSize-1), c0:min(c0+t, gridSize-1)) = 1; % Dikey
+                else                % %15: Büyük Engel Primitifleri
+                    h = randi([5 10]); w = randi([5 10]);
+                    grid(r0:min(r0+h, gridSize-1), c0:min(c0+w, gridSize-1)) = 1;
+                end
+                currentOcc = sum(grid(:)) / numel(grid);
+            end
+            
+            app.Map = binaryOccupancyMap(grid, 1);
+            app.InflatedMap = copy(app.Map);
+            inflate(app.InflatedMap, 0.75); % Engel şişirme
+            
+            app.drawModernGrid("Modern Sistem Haritası Hazır");
+            app.log("Şekil tabanlı harita %" + round(currentOcc*100) + " dolulukla üretildi.");
+        end
+
+
+
+        % --- MODERN IZGARA HARİTASI GÖRSELLEŞTİRME ---
+        function drawModernGrid(app, titleText)
+            cla(app.UIAxes);
+            % Arka planı görseldeki gibi koyu yapıyoruz
+            app.UIAxes.Color = [0.05 0.07 0.1]; 
+            app.UIAxes.XColor = [0.3 0.4 0.5]; 
+            app.UIAxes.YColor = [0.3 0.4 0.5];
+            
+            hold(app.UIAxes, 'on');
+            
+            % Engel matrisini al ve ızgara hücrelerini modern renkle çiz
+            occ = occupancyMatrix(app.Map);
+            [rows, cols] = find(occ);
+            for i = 1:length(rows)
+                % Engelleri görseldeki gibi mavi-gri tonlarda çiziyoruz
+                rectangle(app.UIAxes, 'Position', [cols(i)-1, rows(i)-1, 1, 1], ...
+                    'FaceColor', [0.15 0.22 0.35], 'EdgeColor', [0.1 0.15 0.2], ...
+                    'LineWidth', 0.5);
+            end
+            
+            % Izgara çizgilerini belirginleştir
+            grid(app.UIAxes, 'on');
+            app.UIAxes.GridColor = [0.2 0.3 0.4];
+            app.UIAxes.GridAlpha = 0.4;
+            
+            axis(app.UIAxes, 'equal');
+            axis(app.UIAxes, [0 app.MapSize 0 app.MapSize]);
+            title(app.UIAxes, titleText, 'Color', 'white', 'FontSize', 12, 'FontWeight', 'bold');
+            hold(app.UIAxes, 'off');
+        end
+       
+
+
+     
+
+
+
+        % ==========================================================
+        % MODERN DAR KORİDOR TASARIMI
+        % ==========================================================
+        function generateNarrowCorridorMap(app)
+            grid = zeros(50);
+            % Çerçeve duvarlar
+            grid(1,:) = 1; grid(end,:) = 1; grid(:,1) = 1; grid(:,end) = 1;
+
+            % Görseldeki gibi simetrik dikey koridorlar
+            cols = [12, 25, 38];
+            grid(:, cols) = 1;
+            grid(:, cols+1) = 1;
+
+            % Yatay ana yollar ve geçiş kapıları (Dar geçitler)
+            gates = [10, 25, 40];
+            for g = gates
+                grid(g:g+1, :) = 0; % Yatay koridor aç
+            end
+
+            app.Map = binaryOccupancyMap(grid, 1);
+            app.InflatedMap = copy(app.Map);
+            inflate(app.InflatedMap, 0.6); % Dar alan geçiş payı
+
+            app.drawModernGrid("Dar Koridor Senaryosu Aktif");
+            app.log("Örnek görseldeki dar koridor yapısı oluşturuldu.");
+        end
+
+
+
+
+        % 3. ROBOT YERLEŞTİRME VE ROTA PLANLAMA
+        % 3. ROBOT YERLEŞTİRME VE ROTA PLANLAMA
+        function placeRobots(app)
+            if isempty(app.Map), app.log("Önce harita üret."); return; end
+            
+            % --- TEMİZLEME İŞLEMİ (Eski rotaları ve robotları siler) ---
+            % Hem 'dynamic_obj' hem de 'static_path' etiketli tüm eski nesneleri temizliyoruz
+            delete(findall(app.UIAxes, 'Tag', 'dynamic_obj')); 
+            delete(findall(app.UIAxes, 'Tag', 'static_path')); 
+            
+            occ = occupancyMatrix(app.InflatedMap) > 0.5;
+            planner = plannerAStarGrid(app.InflatedMap);
+            
+            % Planlayıcı Ayarı
+            if contains(app.GlobalRotaPlanlaycsDropDown.Value, 'Manhattan')
+                planner.DiagonalSearch = 'off';
+            else
+                planner.DiagonalSearch = 'on';
+            end
+            
+            app.Robotlar = [];
+            colors = lines(app.NumRobots);
+            usedStarts = []; usedGoals = [];
+            hold(app.UIAxes, 'on');
+            
+            for i = 1:app.NumRobots
+                startRC = app.randomFreeCellRC(occ, usedStarts);
+                distMap = app.bfsDistance(occ, startRC);
+                
+                if i <= 2, cls = "yakın"; elseif i <= 4, cls = "orta"; else, cls = "uzak"; end
+                
+                goalRC = app.pickGoalByDistance(distMap, cls, usedGoals);
+                if isempty(goalRC), continue; end
+                
+                pathRC = plan(planner, startRC, goalRC);
+                if isempty(pathRC), continue; end
+                
+                % Hücre merkezleme
+                pathXY = [pathRC(:,2)-0.5, pathRC(:,1)-0.5];
+                r = struct('id',i, 'color',colors(i,:), 'pathXY',pathXY, ...
+                    'pathIndex',1, 'pos',pathXY(1,:), 'goal',pathXY(end,:), ...
+                    'finished',false, 'v_history',[], 'w_history',[], ...
+                    'time_history',[], 'actualPath',pathXY(1,:), 'theta_prev', 0);
+                
+                app.Robotlar = [app.Robotlar; r];
+                usedStarts = [usedStarts; startRC]; usedGoals = [usedGoals; goalRC];
+                
+                % Yeni rotayı 'static_path' etiketiyle çiz
+                plot(app.UIAxes, pathXY(:,1), pathXY(:,2), ':', ...
+                    'Color', [r.color 0.4], 'LineWidth', 1, 'Tag', 'static_path');
+                
+                % Robot ikonunu çiz (drawRobot içinde 'dynamic_obj' etiketi kullanılır)
+                app.drawRobot(r, false);
+            end
+            app.log("Eski veriler temizlendi ve 5 yeni robot yerleştirildi.");
+            hold(app.UIAxes, 'off');
+        end
+
+
+       function replanAllRobots(app)
+            if isempty(app.Map) || isempty(app.Robotlar), return; end
+            
+            % --- KRİTİK TEMİZLEME (Hem Robotlar Hem Rotalar) ---
+            % 'dynamic_obj' (robotlar) ve 'static_path' (rotalar) etiketli her şeyi siliyoruz
+            delete(findall(app.UIAxes, 'Tag', 'dynamic_obj')); 
+            delete(findall(app.UIAxes, 'Tag', 'static_path')); 
+            
+            plannerType = app.GlobalRotaPlanlaycsDropDown.Value;
+            planner = plannerAStarGrid(app.InflatedMap);
+            
+            % Algoritma spesifik ayarlar
+            if contains(plannerType, 'Manhattan')
+                planner.DiagonalSearch = 'off';
+            else
+                planner.DiagonalSearch = 'on';
+            end
+            
+            app.log("Eski planlar silindi. " + plannerType + " ile yeniden planlanıyor.");
+            hold(app.UIAxes, 'on');
+            occ = occupancyMatrix(app.InflatedMap) > 0.5;
+
+            for i = 1:numel(app.Robotlar)
+                % Başlangıç ve hedef koordinatlarını belirle
+                sR = max(1, min(50, round(app.Robotlar(i).pos(2) + 0.5)));
+                sC = max(1, min(50, round(app.Robotlar(i).pos(1) + 0.5)));
+                gR = max(1, min(50, round(app.Robotlar(i).goal(2) + 0.5)));
+                gC = max(1, min(50, round(app.Robotlar(i).goal(1) + 0.5)));
+
+                try
+                    pathRC = plan(planner, [sR sC], [gR gC]);
+                    if ~isempty(pathRC)
+                        pathXY = [pathRC(:,2)-0.5, pathRC(:,1)-0.5];
+                        app.Robotlar(i).pathXY = pathXY;
+                        app.Robotlar(i).pathIndex = 1;
+
+                        % YENİ ROTAYI ÇİZ
+                        plot(app.UIAxes, pathXY(:,1), pathXY(:,2), ':', ...
+                            'Color', [app.Robotlar(i).color 0.4], 'LineWidth', 1.2, ...
+                            'Tag', 'static_path');
+                        
+                        % ROBOTU ÇİZ
+                        app.drawRobot(app.Robotlar(i), false);
+                    end
+                catch ME
+                    app.log("Hata: " + ME.message);
+                end
+            end
+            hold(app.UIAxes, 'off');
+            drawnow limitrate;
+       end
+
+
+
+       function replanSingleRobot(app, idx)
+            r = app.Robotlar(idx);
+            % Geçici olarak diğer robotları engel gibi gösteren harita oluşturulabilir
+            planner = plannerAStarGrid(app.InflatedMap);
+            startRC = round([r.pos(2)+0.5, r.pos(1)+0.5]);
+            goalRC = round([r.goal(2)+0.5, r.goal(1)+0.5]);
+            
+            try
+                newPath = plan(planner, startRC, goalRC);
+                if ~isempty(newPath)
+                    app.Robotlar(idx).pathXY = [newPath(:,2)-0.5, newPath(:,1)-0.5];
+                    app.Robotlar(idx).pathIndex = 1;
+                    % Yeni rotayı görselde güncelle
+                    plot(app.UIAxes, app.Robotlar(idx).pathXY(:,1), ...
+                        app.Robotlar(idx).pathXY(:,2), '--', ...
+                        'Color', [r.color 0.3], 'Tag', 'static_path');
+                end
+            catch
+                % Yol bulunamazsa beklemede kalır
+            end
+        end
+
+
+        % 4. SİMÜLASYON ADIMI VE KİNEMATİK
+        function startSimulation(app)
+            if isempty(app.Robotlar), app.log("Önce robotları yerleştir."); return; end
+            app.SimStartTime = tic;
+            app.CozulenRobotlar = 0;
+            if ~isempty(app.SimTimer) && isvalid(app.SimTimer)
+                stop(app.SimTimer); delete(app.SimTimer);
+            end
+            app.SimTimer = timer('ExecutionMode','fixedRate','Period',0.1, ...
+                'TimerFcn',@(~,~)app.simulationStep());
+            start(app.SimTimer);
+            app.log("Simülasyon başlatıldı.");
+        end
+
+
+      
+
+
+        function simulationStep(app)
+            if isempty(app.Robotlar), return; end
+            delete(findall(app.UIAxes, 'Tag', 'dynamic_obj'));
+            hold(app.UIAxes, 'on');
+            
+            dt = 0.1; stepSize = 0.5; robotSafeDist = 1.3;
+            allFinished = true;
+            
+            % Arayüzden seçilen Tıkanıklık Yönetimi Stratejisi
+            strategy = app.TkanklkYnetimiDropDown.Value;
+
+            for i = 1:numel(app.Robotlar)
+                r = app.Robotlar(i);
+                if r.finished, app.drawRobot(r, true); continue; end
+                
+                allFinished = false;
+                if r.pathIndex >= size(r.pathXY, 1)
+                    app.Robotlar(i).finished = true;
+                    app.CozulenRobotlar = app.CozulenRobotlar + 1;
+                    continue;
+                end
+
+                nextPos = r.pathXY(r.pathIndex + 1, :);
+                collision = false;
+                blockingRobot = 0;
+
+                % Çakışma Kontrolü
+                for j = 1:numel(app.Robotlar)
+                    if i == j || app.Robotlar(j).finished, continue; end
+                    if norm(nextPos - app.Robotlar(j).pos) < robotSafeDist
+                        collision = true;
+                        blockingRobot = j;
+                        break;
+                    end
+                end
+
+                if ~collision
+                    % NORMAL HAREKET (Diferansiyel Kinematik)
+                    currentDir = nextPos - r.pos;
+                    theta_curr = atan2(currentDir(2), currentDir(1));
+                    v = stepSize / dt;
+                    w = (theta_curr - r.theta_prev) / dt;
+                    
+                    app.Robotlar(i).pos = nextPos;
+                    app.Robotlar(i).pathIndex = r.pathIndex + 1;
+                    app.Robotlar(i).v_history(end+1) = v;
+                    app.Robotlar(i).w_history(end+1) = w;
+                    app.Robotlar(i).theta_prev = theta_curr;
+                else
+                    % TIKANIKLIK YÖNETİMİ STRATEJİLERİ
+                    switch strategy
+                        case 'Reactive Re-Planning'
+                            % Anlık Yeniden Planlama: Mevcut konumdan hedefe yeni rota çiz
+                            app.log("Robot " + i + ": Tıkanıklık algılandı, yeniden planlanıyor...");
+                            app.replanSingleRobot(i);
+                            v = 0; w = 0; % Planlama aşamasında dur
+                            
+                        case 'Wait For Graph Detection'
+                            % Bekleme ve Görselleştirme
+                            app.log("[Error] Reservation failed for Robot " + i + "!");
+                            v = 0; w = 0;
+                            % Kırmızı ok ile kilitlenmeyi göster
+                            quiver(app.UIAxes, r.pos(1), r.pos(2), ...
+                                app.Robotlar(blockingRobot).pos(1)-r.pos(1), ...
+                                app.Robotlar(blockingRobot).pos(2)-r.pos(2), ...
+                                0, 'Color', [1 0.2 0.2], 'Tag', 'dynamic_obj', 'LineWidth', 1.8);
+                                
+                        case 'Cooperative A* (CA*)'
+                            % Koordinasyonlu Bekleme (Daha geniş güvenli mesafe ile durma)
+                            v = 0; w = 0;
+                    end
+                    app.Robotlar(i).v_history(end+1) = v;
+                    app.Robotlar(i).w_history(end+1) = w;
+                end
+                app.Robotlar(i).time_history(end+1) = toc(app.SimStartTime);
+                app.drawRobot(app.Robotlar(i), false);
+            end
+            
+            if allFinished
+                stop(app.SimTimer);
+                app.log("Simülasyon Bitti. Analizler hazırlanıyor...");
+                app.plotPerformanceGraphics();
+            end
+            drawnow limitrate;
+        end
+
+
+
+
+        % 5. YARDIMCI METOTLAR VE ANALİZ
+        function drawRobot(app, r, isFinished)
+
+            % --- Görsel parametreler ---
+            baseSize = 14;
+            haloSize = 26;
+            alphaCore = 0.9;
+            alphaHalo = 0.15;
+
+            if isFinished
+                alphaCore = 0.4;
+                alphaHalo = 0.05;
+            end
+
+            % --- NEON HALO (arkaplan glow) ---
+            scatter(app.UIAxes, r.pos(1), r.pos(2), haloSize^2, ...
+                'MarkerFaceColor', r.color, ...
+                'MarkerEdgeColor', 'none', ...
+                'MarkerFaceAlpha', alphaHalo, ...
+                'Tag', 'dynamic_obj');
+
+            % --- ROBOT ÇEKİRDEĞİ ---
+            scatter(app.UIAxes, r.pos(1), r.pos(2), baseSize^2, ...
+                'MarkerFaceColor', r.color, ...
+                'MarkerEdgeColor', 'white', ...
+                'LineWidth', 1.2, ...
+                'MarkerFaceAlpha', alphaCore, ...
+                'Tag', 'dynamic_obj');
+
+            % --- Robot ID ---
+            text(app.UIAxes, r.pos(1), r.pos(2), num2str(r.id), ...
+                'Color', 'white', ...
+                'HorizontalAlignment', 'center', ...
+                'VerticalAlignment', 'middle', ...
+                'FontWeight', 'bold', ...
+                'FontSize', 9, ...
+                'Tag', 'dynamic_obj');
+        end
+
+
+        % --- MADDE 8: HIZ VE TEKERLEK GRAFİKLERİ ---
+        function plotPerformanceGraphics(app)
+            if isempty(app.Robotlar), return; end
+            
+            % Analiz için 1. Robotu baz alıyoruz (veya döngü ile hepsi seçilebilir)
+            r = app.Robotlar(1); 
+            t = r.time_history;
+            L = 0.5; % Tekerlekler arası mesafe (Track width)
+            
+            % Tekerlek Hızlarını Hesapla (Diferansiyel Model)
+            % VR = v + (w * L) / 2
+            % VL = v - (w * L) / 2
+            v_right = r.v_history + (r.w_history .* L) ./ 2;
+            v_left  = r.v_history - (r.w_history .* L) ./ 2;
+            
+            % Analiz Figürü Oluştur (Modern Koyu Tema)
+            fig = figure('Name', 'Robot 1 Kinematik Analiz Paneli', 'Color', [0.1 0.1 0.1]);
+            
+            % 8.1 Doğrusal ve Açısal Hız Grafiği
+            subplot(2,1,1);
+            plot(t, r.v_history, 'Cyan', 'LineWidth', 1.5, 'DisplayName', 'v (m/s) - Doğrusal'); hold on;
+            plot(t, r.w_history, 'Yellow', 'LineWidth', 1.5, 'DisplayName', 'w (rad/s) - Açısal');
+            title('8.1 Doğrusal ve Açısal Hız Değişimi', 'Color', 'white');
+            ylabel('Hız Değerleri'); legend; grid on;
+            set(gca, 'Color', [0.15 0.15 0.15], 'XColor', 'w', 'YColor', 'w');
+            
+            % 8.2 Tekerlek Hızları Grafiği
+            subplot(2,1,2);
+            plot(t, v_right, 'Color', [1 0.4 0.4], 'LineWidth', 1.5, 'DisplayName', 'V_R (Sağ Tekerlek)'); hold on;
+            plot(t, v_left, 'Color', [0.4 1 0.4], 'LineWidth', 1.5, 'DisplayName', 'V_L (Sol Tekerlek)');
+            title('8.2 Sağ ve Sol Tekerlek Hızları (Diferansiyel Model)', 'Color', 'white');
+            xlabel('Zaman (sn)'); ylabel('Tekerlek Hızı (m/s)'); legend; grid on;
+            set(gca, 'Color', [0.15 0.15 0.15], 'XColor', 'w', 'YColor', 'w');
+        end
+        
+
+        function rc = randomFreeCellRC(~, occ, usedRC)
+            while true
+                r = randi([2 49]); c = randi([2 49]);
+                if ~occ(r,c) && (isempty(usedRC) || ~ismember([r c], usedRC, 'rows')), rc = [r c]; return; end
+            end
+        end
+
+        function dist = bfsDistance(~, occ, startRC)
+            dist = inf(50,50); dist(startRC(1), startRC(2)) = 0;
+            q = startRC; head = 1;
+            while head <= size(q,1)
+                curr = q(head,:); head = head + 1;
+                neigh = [0 1; 0 -1; 1 0; -1 0];
+                for k = 1:4
+                    rr = curr(1)+neigh(k,1); cc = curr(2)+neigh(k,2);
+                    if rr>=1 && rr<=50 && cc>=1 && cc<=50 && ~occ(rr,cc) && isinf(dist(rr,cc))
+                        dist(rr,cc) = dist(curr(1),curr(2)) + 1; q = [q; rr cc];
+                    end
+                end
+            end
+        end
+
+        function goalRC = pickGoalByDistance(~, distMap, ~, ~)
+            [rr, cc] = find(distMap > 10 & distMap < 45);
+            if isempty(rr), goalRC = []; return; end
+            idx = randi(length(rr)); goalRC = [rr(idx), cc(idx)];
+        end
+    end
+        
+     
+
+
+
+    % Callbacks that handle component events
+    methods (Access = private)
+
+        % Button pushed function: RandomHaritaButton
+        function RandomHaritaButtonPushed(app, event)
+            app.generateRandomMap();
+        end
+
+        % Button pushed function: DarKoridorButton
+        function DarKoridorButtonPushed(app, event)
+            app.generateNarrowCorridorMap();
+        end
+
+        % Button pushed function: RobotlarYerletirButton
+        function RobotlarYerletirButtonPushed(app, event)
+                  placeRobots(app);
+        end
+
+        % Button pushed function: SimlasyonuBalatButton
+        function SimlasyonuBalatButtonPushed(app, event)
+                app.startSimulation();
+        end
+
+        % Value changed function: TkanklkYnetimiDropDown
+        function TkanklkYnetimiDropDownValueChanged(app, event)
+                % Seçilen yeni değeri al
+            value = app.TkanklkYnetimiDropDown.Value;
+            
+            % Sisteme yeni stratejinin seçildiğini logla
+            app.log("Tıkanıklık Stratejisi Güncellendi: " + value);
+            
+            % Eğer simülasyon aktifken değişiklik yapıldıysa kullanıcıyı uyar
+            if ~isempty(app.SimTimer) && isvalid(app.SimTimer) && strcmp(app.SimTimer.Running, 'on')
+                app.log("Uyarı: Değişiklik simülasyonun bir sonraki adımında aktif olacaktır.");
+            end
+            
+            % Reactive Re-Planning seçildiyse ve robotlar yerleşikse bilgi ver
+            if strcmp(value, 'Reactive Re-Planning') && ~isempty(app.Robotlar)
+                app.log("Robotlar tıkanıklık anında dinamik olarak yeniden planlanacaktır.");
+            end
+        end
+
+        % Value changed function: GlobalRotaPlanlaycsDropDown
+        function GlobalRotaPlanlaycsDropDownValueChanged(app, event)
+            value = app.GlobalRotaPlanlaycsDropDown.Value;
+            app.log("Yeni Planlayıcı Aktif: " + value);
+            
+            % Eğer robotlar halihazırda yerleştirilmişse rotaları anlık güncelle
+            if ~isempty(app.Robotlar)
+                app.replanAllRobots(); 
+            end
+            
+        end
+    end
+
+    % Component initialization
+    methods (Access = private)
+
+        % Create UIFigure and components
+        function createComponents(app)
+
+            % Create UIFigure and hide until all components are created
+            app.UIFigure = uifigure('Visible', 'off');
+            app.UIFigure.Position = [100 100 931 583];
+            app.UIFigure.Name = 'MATLAB App';
+
+            % Create UIAxes
+            app.UIAxes = uiaxes(app.UIFigure);
+            xlabel(app.UIAxes, 'X')
+            ylabel(app.UIAxes, 'Y')
+            zlabel(app.UIAxes, 'Z')
+            app.UIAxes.Position = [265 16 650 568];
+
+            % Create Panel
+            app.Panel = uipanel(app.UIFigure);
+            app.Panel.Position = [1 1 264 583];
+
+            % Create RandomHaritaButton
+            app.RandomHaritaButton = uibutton(app.Panel, 'push');
+            app.RandomHaritaButton.ButtonPushedFcn = createCallbackFcn(app, @RandomHaritaButtonPushed, true);
+            app.RandomHaritaButton.BackgroundColor = [0 0.1059 0.2196];
+            app.RandomHaritaButton.Position = [22 529 100 38];
+            app.RandomHaritaButton.Text = 'Random Harita';
+
+            % Create DarKoridorButton
+            app.DarKoridorButton = uibutton(app.Panel, 'push');
+            app.DarKoridorButton.ButtonPushedFcn = createCallbackFcn(app, @DarKoridorButtonPushed, true);
+            app.DarKoridorButton.BackgroundColor = [0 0.1059 0.2196];
+            app.DarKoridorButton.Position = [136 528 100 39];
+            app.DarKoridorButton.Text = 'Dar Koridor';
+
+            % Create RobotlarYerletirButton
+            app.RobotlarYerletirButton = uibutton(app.Panel, 'push');
+            app.RobotlarYerletirButton.ButtonPushedFcn = createCallbackFcn(app, @RobotlarYerletirButtonPushed, true);
+            app.RobotlarYerletirButton.BackgroundColor = [0 0.1059 0.2196];
+            app.RobotlarYerletirButton.Position = [44 495 171 22];
+            app.RobotlarYerletirButton.Text = 'Robotları Yerleştir';
+
+            % Create PlanlamaveGzmLabel
+            app.PlanlamaveGzmLabel = uilabel(app.Panel);
+            app.PlanlamaveGzmLabel.VerticalAlignment = 'top';
+            app.PlanlamaveGzmLabel.FontName = 'Cascadia Code';
+            app.PlanlamaveGzmLabel.FontSize = 14;
+            app.PlanlamaveGzmLabel.Position = [0 457 259 22];
+            app.PlanlamaveGzmLabel.Text = 'Planlama ve Gözüm';
+
+            % Create TkanklkYnetimiDropDownLabel
+            app.TkanklkYnetimiDropDownLabel = uilabel(app.Panel);
+            app.TkanklkYnetimiDropDownLabel.HorizontalAlignment = 'right';
+            app.TkanklkYnetimiDropDownLabel.Position = [2 380 119 22];
+            app.TkanklkYnetimiDropDownLabel.Text = '2. Tıkanıklık Yönetimi';
+
+            % Create TkanklkYnetimiDropDown
+            app.TkanklkYnetimiDropDown = uidropdown(app.Panel);
+            app.TkanklkYnetimiDropDown.Items = {'Reactive Re-Planning', 'Cooperative A* (CA*)', 'Wait For Graph Detection'};
+            app.TkanklkYnetimiDropDown.ValueChangedFcn = createCallbackFcn(app, @TkanklkYnetimiDropDownValueChanged, true);
+            app.TkanklkYnetimiDropDown.Position = [136 380 100 22];
+            app.TkanklkYnetimiDropDown.Value = 'Reactive Re-Planning';
+
+            % Create GlobalRotaPlanlaycsDropDownLabel
+            app.GlobalRotaPlanlaycsDropDownLabel = uilabel(app.Panel);
+            app.GlobalRotaPlanlaycsDropDownLabel.HorizontalAlignment = 'right';
+            app.GlobalRotaPlanlaycsDropDownLabel.Position = [1 420 146 22];
+            app.GlobalRotaPlanlaycsDropDownLabel.Text = '1. Global Rota Planlayıcısı';
+
+            % Create GlobalRotaPlanlaycsDropDown
+            app.GlobalRotaPlanlaycsDropDown = uidropdown(app.Panel);
+            app.GlobalRotaPlanlaycsDropDown.Items = {'A* Optimal (Manhattan)', 'Dijkstra Algorithm', 'Breadth First Search (BFS)', 'Conflict Based Search (CBS) '};
+            app.GlobalRotaPlanlaycsDropDown.ValueChangedFcn = createCallbackFcn(app, @GlobalRotaPlanlaycsDropDownValueChanged, true);
+            app.GlobalRotaPlanlaycsDropDown.Position = [162 420 100 22];
+            app.GlobalRotaPlanlaycsDropDown.Value = 'A* Optimal (Manhattan)';
+
+            % Create SistemLoglarTextAreaLabel
+            app.SistemLoglarTextAreaLabel = uilabel(app.Panel);
+            app.SistemLoglarTextAreaLabel.HorizontalAlignment = 'right';
+            app.SistemLoglarTextAreaLabel.Position = [6 324 82 22];
+            app.SistemLoglarTextAreaLabel.Text = 'Sistem Logları';
+
+            % Create SistemLoglarTextArea
+            app.SistemLoglarTextArea = uitextarea(app.Panel);
+            app.SistemLoglarTextArea.Position = [103 288 150 60];
+
+            % Create SimlasyonuBalatButton
+            app.SimlasyonuBalatButton = uibutton(app.Panel, 'push');
+            app.SimlasyonuBalatButton.ButtonPushedFcn = createCallbackFcn(app, @SimlasyonuBalatButtonPushed, true);
+            app.SimlasyonuBalatButton.BackgroundColor = [0.7098 0.4039 0.6745];
+            app.SimlasyonuBalatButton.FontSize = 14;
+            app.SimlasyonuBalatButton.FontColor = [0 0 0];
+            app.SimlasyonuBalatButton.Position = [24 208 215 49];
+            app.SimlasyonuBalatButton.Text = 'Simülasyonu Başlat';
+
+            % Create Panel_2
+            app.Panel_2 = uipanel(app.UIFigure);
+            app.Panel_2.Position = [913 1 143 584];
+
+            % Show the figure after all components are created
+            app.UIFigure.Visible = 'on';
+        end
+    end
+
+    % App creation and deletion
+    methods (Access = public)
+
+        % Construct app
+        function app = app1
+
+            % Create UIFigure and components
+            createComponents(app)
+
+            % Register the app with App Designer
+            registerApp(app, app.UIFigure)
+
+            if nargout == 0
+                clear app
+            end
+        end
+
+        % Code that executes before app deletion
+        function delete(app)
+
+            % Delete UIFigure when app is deleted
+            delete(app.UIFigure)
+        end
+    end
+end
